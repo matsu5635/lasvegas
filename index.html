@@ -52,6 +52,7 @@ table.sc{border-collapse:collapse;font-family:var(--num);white-space:nowrap}
 .lt{display:inline-block;width:20px;color:var(--cy);font:600 14px var(--num)}
 .sc td.ta{background:rgba(98,220,255,.13)}.sc td.tb{background:rgba(255,170,80,.10)}
 .sc td.bd input{color:var(--warn)}
+.sc td.dbt{box-shadow:inset 0 0 0 3px var(--warn)}
 .sc select{height:40px;width:52px;border:0;background:#0d3264;font:600 15px var(--num);text-align:center}
 .sc td.tot{min-width:52px;font-weight:600;font-size:17px;padding:0 4px}
 .rs td{font-size:12px;line-height:1.15;padding:2px 3px;min-width:54px}
@@ -213,6 +214,7 @@ const fresh=()=>({mode:4,cur:0,anim:!matchMedia('(prefers-reduced-motion: reduce
 let S=fresh();
 try{const j=JSON.parse(localStorage.getItem('lasvegas1')||'null');if(j&&Array.isArray(j.groups)&&j.groups.length===2)S=Object.assign(S,j)}catch(e){}
 const photos=[[],[]];
+const dbt=[new Set(),new Set()];/* 2つの読み方で食い違った数字（"人-ホール"）。この端末だけの印 */
 const save=()=>{try{localStorage.setItem('lasvegas1',JSON.stringify(S))}catch(e){}};
 const G=()=>S.groups[S.cur];
 const nm=(gi,p)=>S.groups[gi].names[p]||L[gi*4+p]+'さん';
@@ -241,7 +243,7 @@ function buildTable(){
   const g=G(),o=S.cur*4;
   let h='<table class="sc"><thead><tr><th>ホール</th>'+R.map(i=>`<th>${i+1}</th>`).join('')+'<th>得点</th></tr></thead><tbody>';
   h+='<tr class="par"><th>パー</th>'+R.map(i=>`<td><input data-k="par" data-h="${i}" value="${g.par[i]??''}" inputmode="numeric" aria-label="${i+1}番パー"></td>`).join('')+'<td class="tot" id="parT"></td></tr>';
-  g.names.forEach((n,p)=>{h+=`<tr><th><span class="lt">${L[o+p]}</span><input class="nm" data-k="name" data-p="${p}" value="${esc(n)}" placeholder="名前" aria-label="${L[o+p]}の名前"></th>`+R.map(i=>`<td data-c="${p}-${i}"><input data-k="sc" data-p="${p}" data-h="${i}" value="${g.scores[p][i]??''}" inputmode="numeric" aria-label="${L[o+p]} ${i+1}番"></td>`).join('')+`<td class="tot" id="st${p}"></td></tr>`});
+  g.names.forEach((n,p)=>{h+=`<tr><th><span class="lt">${L[o+p]}</span><input class="nm" data-k="name" data-p="${p}" value="${esc(n)}" placeholder="名前" aria-label="${L[o+p]}の名前"></th>`+R.map(i=>`<td data-c="${p}-${i}"${dbt[S.cur].has(p+'-'+i)?' class="dbt"':''}><input data-k="sc" data-p="${p}" data-h="${i}" value="${g.scores[p][i]??''}" inputmode="numeric" aria-label="${L[o+p]} ${i+1}番"></td>`).join('')+`<td class="tot" id="st${p}"></td></tr>`});
   h+='<tr><th>ペア</th>'+R.map(i=>`<td><select data-k="pair" data-h="${i}" aria-label="${i+1}番のペア">${[1,2,3].map(q=>`<option value="${q}"${g.pair[i]===q?' selected':''}>${L[o]}${L[o+q]}</option>`).join('')}</select></td>`).join('')+'<td></td></tr>';
   h+='<tr class="rs"><th>結果</th>'+R.map(i=>`<td id="r${i}"></td>`).join('')+'<td></td></tr></tbody></table>';
   $('#tbl').innerHTML=h;
@@ -389,7 +391,7 @@ $('#chg').addEventListener('click',()=>{code='';try{localStorage.removeItem('lv_
 $('#tbl').addEventListener('input',e=>{
   const t=e.target,k=t.dataset.k,g=G(),h=+t.dataset.h,p=+t.dataset.p;
   if(k==='par')g.par[h]=toInt(t.value,3,6);
-  else if(k==='sc')g.scores[p][h]=toInt(t.value,1,20);
+  else if(k==='sc'){g.scores[p][h]=toInt(t.value,1,20);if(dbt[S.cur].delete(p+'-'+h))t.parentNode.classList.remove('dbt')}
   else if(k==='name')g.names[p]=t.value.slice(0,12);
   else if(k==='pair')g.pair[h]=+t.value;
   else return;
@@ -438,11 +440,14 @@ $('#read').addEventListener('click',async()=>{
     const v=j.result;
     if(S.mode===8&&v&&(v.groupHint===1||v.groupHint===2)&&v.groupHint!==gi+1){
       msg(`この写真は${v.groupHint}組目の人のようです。表には入れていません。上で「${v.groupHint}組目」を選んでから、もう一度「読み取る」を押してください。`,'ng');return}
+    dbt[gi]=new Set((Array.isArray(v&&v.doubt)?v.doubt:[]).filter(x=>Array.isArray(x)&&x[0]>=0&&x[0]<4&&x[1]>=0&&x[1]<H).map(x=>x[0]+'-'+x[1]));
     const n=merge(v,gi);
     const navi=(Array.isArray(v&&v.players)?v.players:[]).slice(0,4).map(p=>p&&typeof p.name==='string'?p.name.trim():'');
     const pair=preset&&navi.some(Boolean)?' 名前の対応：'+navi.map((x,i)=>`${S.groups[gi].names[i]}＝${x||'?'}`).join('、')+'。違っていたら、表の名前の方を入れ替えてください。':'';
-    const bad=n?sumCheck(v,gi):[];
-    if(bad.length)msg(`${n}個の数字を読み取りましたが、合計が合わない所があります：${bad.join('、')}。その人の数字を写真と見比べて、表で直してください。${pair}`,'ng');
+    const bad=n?sumCheck(v,gi):[],nd=n?dbt[gi].size:0;
+    if(bad.length||nd)msg(`${n}個の数字を読み取りましたが、確かめてほしい所があります。`+
+      (nd?`黄色の枠の${nd}か所は、読み方によって数字が食い違いました。写真と見比べて、違っていたら直してください（直すと枠が消えます）。`:'')+
+      (bad.length?`合計が合わない所：${bad.join('、')}。`:'')+pair,'ng');
     else msg(n?`${n}個の数字を読み取りました。表の数字が画面と合っているか確かめてください。${pair}`:'数字が見つかりませんでした。写真を撮り直すか、表に手で入れてください。',n?'ok':'ng');
   }catch(e){
     msg(ac.signal.aborted?'中止しました。':e.name==='AbortError'?'時間がかかりすぎました。もう一度押してください。':e.code==='passcode'?'合言葉が違います。':
@@ -515,6 +520,7 @@ $('#reset').addEventListener('click',async e=>{
   if(!armed){b.textContent=online()?'もう一度押すと、皆の画面からも全部消えます':'もう一度押すと全部消えます';armed=setTimeout(()=>{armed=null;b.textContent='新しいラウンド（全部消す）'},3000);return}
   clearTimeout(armed);armed=null;b.textContent='新しいラウンド（全部消す）';
   photos.forEach(a=>{a.forEach(p=>URL.revokeObjectURL(p.url));a.length=0});
+  dbt.forEach(s=>s.clear());
   if(online()){
     try{dirty.g0=dirty.g1=dirty.set=false;const j=await api('reset');S.groups.forEach(g=>g.rev=-1);S.setRev=-1;applyServer(j.state,null);renderTop();stamp();msg('消しました。前のラウンドはスプレッドシートに残っています。','ok')}
     catch(err){msg('消せませんでした。電波の良い所でもう一度押してください。','ng')}

@@ -122,7 +122,8 @@ function readScore_(images, names, gi) {
     '- 読めない数字は推測せず null。\n' +
     '- プレーヤーは画面の上から（または左から）の順。名前が読めなければ空文字。\n' +
     '- out・in には、その人の OUT（前半）・IN（後半）の合計欄に書かれている数字をそのまま入れる（自分で足し算しない。欄が写っていなければ null）。\n' +
-    '返事は次の形の JSON だけ: {"players":[{"name":"","scores":[18個],"out":null,"in":null}],"par":[18個]}';
+    '- row には、その人が画面の上から何行目か（1〜4）を入れる。\n' +
+    '返事は次の形の JSON だけ: {"players":[{"name":"","row":1,"scores":[18個],"out":null,"in":null}],"par":[18個]}';
   const n = Array.isArray(names) ? names.map(x => String(x || '').trim().slice(0, 12)) : [];
   prompt += '\n- 数字は1つずつ確かめる。OUT・IN・合計の欄が写っていれば、読んだ打数の足し算がその欄と合うか確かめ、合わなければ読み直す。';
   const want = String((Number(gi) || 0) + 1);
@@ -138,8 +139,35 @@ function readScore_(images, names, gi) {
   } else if (n.length === 4 && n.every(Boolean)) {
     prompt += '\nname にはカートナビに出ている名前をそのまま入れてください。';
   }
-  const parts = [{ text: prompt }].concat(imgs.map(b => ({ inline_data: { mime_type: 'image/jpeg', data: b } })));
-  const res = gemini_(parts);
+  // 読み違いを見つけるため、同じ写真を「ホールごとに縦に」も読ませ、2つを照らし合わせる（同時に送るので待ち時間は変わらない）
+  const promptCol =
+    'これはゴルフ場のカートナビ（またはスコアカード）のスコア画面の写真です。ホールの列ごとに、縦に読んでください。\n' +
+    '決まり:\n' +
+    '- 1番から18番まで、ホール1つずつ、その列のパーと、上から1行目〜4行目のプレーヤーの打数を読む。写真が前半（OUT）と後半（IN）に分かれていれば合わせる。写っていないホールは入れない。\n' +
+    '- OUT・IN・TOTAL・合計・パット数の列は入れない。\n' +
+    '- 打数がパーとの差（+1、0、-1、E など）で表示されている場合は、パーを足して打数に直す。\n' +
+    '- 読めない数字は推測せず null。プレーヤーの行の順は、画面の上からの順のまま変えない。\n' +
+    '返事は次の形の JSON だけ: {"holes":[{"hole":1,"par":4,"scores":[1行目,2行目,3行目,4行目]}]}';
+  const img = imgs.map(b => ({ inline_data: { mime_type: 'image/jpeg', data: b } }));
+  const both = geminiAll_([[{ text: prompt }].concat(img), [{ text: promptCol }].concat(img)]);
+  const res = both[0];
+  if (res instanceof Error) throw res;
+  if (res && Array.isArray(res.players) && both[1] && !(both[1] instanceof Error) && Array.isArray(both[1].holes)) {
+    const col = {};
+    both[1].holes.forEach(x => { if (x && x.hole >= 1 && x.hole <= CONFIG.H && Array.isArray(x.scores)) col[x.hole - 1] = x.scores; });
+    const num = v => { const k = parseInt(String(v), 10); return k >= 1 && k <= 20 ? k : null; };
+    const doubt = [];
+    res.players.slice(0, 4).forEach((pl, i) => {
+      if (!pl || !Array.isArray(pl.scores)) return;
+      const r = (Number(pl.row) >= 1 && Number(pl.row) <= 4 ? Number(pl.row) : i + 1) - 1;
+      for (let h = 0; h < CONFIG.H; h++) {
+        if (!col[h]) continue;
+        const a = num(pl.scores[h]), b = num(col[h][r]);
+        if (a !== b) doubt.push([i, h]);
+      }
+    });
+    res.doubt = doubt;
+  }
   if (roster.length && res && Array.isArray(res.players)) {
     const sq = x => String(x || '').replace(/[\s　]/g, '');
     const count = {};
@@ -177,28 +205,43 @@ function roster_() {
 }
 
 function gemini_(parts) {
+  const r = geminiAll_([parts])[0];
+  if (r instanceof Error) throw r;
+  return r;
+}
+
+/* 何通かを同時に Gemini に送る。返事は順に、読めた JSON か Error */
+function geminiAll_(list) {
   const p = PropertiesService.getScriptProperties();
   const key = p.getProperty('GEMINI_API_KEY');
   if (!key) throw new Error('Gemini のキー（GEMINI_API_KEY）が入っていません');
   const model = p.getProperty('GEMINI_MODEL') || CONFIG.GEMINI_MODEL;
   const gen = { responseMimeType: 'application/json', temperature: 0 };
   gen.thinkingConfig = /^gemini-[3-9]/.test(model) ? { thinkingLevel: 'low' } : { thinkingBudget: 2048 };
-  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+  const reqs = list.map(parts => ({
+    url: url,
     method: 'post',
     contentType: 'application/json',
     headers: { 'x-goog-api-key': key },
     payload: JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: gen }),
     muteHttpExceptions: true,
+  }));
+  return UrlFetchApp.fetchAll(reqs).map(res => {
+    try {
+      const code = res.getResponseCode();
+      const body = res.getContentText();
+      if (code !== 200) return new Error('Gemini ' + code + ': ' + body.slice(0, 200));
+      const j = JSON.parse(body);
+      const text = (((j.candidates || [])[0] || {}).content || {}).parts
+        ? j.candidates[0].content.parts.map(x => x.text || '').join('') : '';
+      const m = text.match(/\{[\s\S]*\}/);
+      if (!m) return new Error('読み取り結果が空でした');
+      return JSON.parse(m[0]);
+    } catch (e) {
+      return e instanceof Error ? e : new Error(String(e));
+    }
   });
-  const code = res.getResponseCode();
-  const body = res.getContentText();
-  if (code !== 200) throw new Error('Gemini ' + code + ': ' + body.slice(0, 200));
-  const j = JSON.parse(body);
-  const text = (((j.candidates || [])[0] || {}).content || {}).parts
-    ? j.candidates[0].content.parts.map(x => x.text || '').join('') : '';
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error('読み取り結果が空でした');
-  return JSON.parse(m[0]);
 }
 
 /* ========== データ ========== */
