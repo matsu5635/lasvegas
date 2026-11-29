@@ -6,6 +6,10 @@
  *   ・カートナビの写真を Gemini に読ませる
  * を行う。
  *
+ * 名前をフルネームで出すには、スプレッドシートの「名簿」シートに
+ *   A列＝組（1 か 2。空でもよい）、B列＝氏名（例：松林 正哉）
+ * を入れておく。カートナビの名前（名字だけ・カタカナなど）を名簿のフルネームに直す。
+ *
  * 最初に1回だけ：関数「setup」を選んで ▷実行 → スプレッドシートが作られる。
  * スクリプトのプロパティに入れるもの：
  *   PASSCODE        合言葉（setup が仮の値を入れる。変えてよい）
@@ -18,6 +22,7 @@ const CONFIG = {
   SHEET_STATE: 'ラウンド',        // A1 に今のラウンドの中身（JSON）
   SHEET_VIEW: 'スコア表',          // 人が見る用（保存のたびに書き直す）
   SHEET_ARCHIVE: '過去のラウンド', // 「新しいラウンド」で前の中身をここへ
+  SHEET_ROSTER: '名簿',            // A列＝組（1か2）、B列＝氏名（フルネーム）
   GEMINI_MODEL: 'gemini-2.5-flash',
   MAX_IMAGES: 4,
   H: 18,
@@ -30,6 +35,7 @@ function setup() {
   [CONFIG.SHEET_STATE, CONFIG.SHEET_VIEW, CONFIG.SHEET_ARCHIVE].forEach(n => {
     if (!ss.getSheetByName(n)) ss.insertSheet(n);
   });
+  if (!ss.getSheetByName(CONFIG.SHEET_ROSTER)) ss.insertSheet(CONFIG.SHEET_ROSTER).getRange('A1:B1').setValues([['組', '氏名']]);
   const first = ss.getSheetByName('シート1') || ss.getSheetByName('Sheet1');
   if (first && ss.getSheets().length > 1) ss.deleteSheet(first);
   ss.setSpreadsheetTimeZone('Asia/Tokyo');
@@ -93,7 +99,7 @@ function doPost(e) {
           return s;
         }) });
       case 'read':
-        return out_({ ok: true, result: readScore_(req.images, req.names) });
+        return out_({ ok: true, result: readScore_(req.images, req.names, req.gi) });
       default:
         return out_({ ok: false, error: 'unknown_action' });
     }
@@ -103,7 +109,7 @@ function doPost(e) {
 }
 
 /* ========== 写真の読み取り ========== */
-function readScore_(images, names) {
+function readScore_(images, names, gi) {
   if (!Array.isArray(images) || !images.length) throw new Error('写真がありません');
   const imgs = images.slice(0, CONFIG.MAX_IMAGES).map(String).filter(b => /^[A-Za-z0-9+/=]+$/.test(b) && b.length < 8e6);
   if (!imgs.length) throw new Error('写真の形式が違います');
@@ -117,12 +123,47 @@ function readScore_(images, names) {
     '- プレーヤーは画面の上から（または左から）の順。名前が読めなければ空文字。\n' +
     '返事は次の形の JSON だけ: {"players":[{"name":"","scores":[18個]}],"par":[18個]}';
   const n = Array.isArray(names) ? names.map(x => String(x || '').trim().slice(0, 12)) : [];
+  const roster = roster_(gi);
   if (n.length === 4 && n.every(Boolean)) {
     prompt += '\nこのカートの4人は、次の順です: 1.' + n[0] + ' 2.' + n[1] + ' 3.' + n[2] + ' 4.' + n[3] +
-      '\nカートナビの名前はカタカナ・ひらがな・ローマ字・名字だけ・下の名前だけのことがあります。読みを照らし合わせて、players をこの1〜4の順に並べ替えてください（name にはカートナビに出ている名前をそのまま入れる）。対応が分からない人がいれば、画面の順のままにしてください。';
+      '\nカートナビの名前はカタカナ・ひらがな・ローマ字・名字だけ・下の名前だけのことがあります。読みを照らし合わせて、players をこの1〜4の順に並べ替えてください。対応が分からない人がいれば、画面の順のままにしてください。';
+  }
+  if (roster.length) {
+    prompt += '\n参加者の名簿（フルネーム）: ' + roster.join('、') +
+      '\n各 player の name には、カートナビの名前に当たる名簿の人のフルネームを、名簿の書き方のまま入れてください（カタカナや名字だけでも、読みで照らし合わせる）。当たる人がいなければ、カートナビの名前のまま。';
+  } else if (n.length === 4 && n.every(Boolean)) {
+    prompt += '\nname にはカートナビに出ている名前をそのまま入れてください。';
   }
   const parts = [{ text: prompt }].concat(imgs.map(b => ({ inline_data: { mime_type: 'image/jpeg', data: b } })));
-  return gemini_(parts);
+  const res = gemini_(parts);
+  if (roster.length && res && Array.isArray(res.players)) {
+    // 念のため：名字だけで返ってきたら、名簿で1人に決まるときだけフルネームに直す
+    const sq = x => String(x || '').replace(/[\s　]/g, '');
+    res.players.forEach(pl => {
+      if (!pl || typeof pl.name !== 'string' || !pl.name.trim()) return;
+      const k = sq(pl.name);
+      if (roster.some(r => sq(r) === k)) return;
+      const hit = roster.filter(r => sq(r).startsWith(k));
+      if (hit.length === 1) pl.name = hit[0];
+    });
+  }
+  return res;
+}
+
+/* 名簿：その組の人（A列の組が空の人も含む）のフルネーム。シートが無ければ空 */
+function roster_(gi) {
+  try {
+    const sh = ss_().getSheetByName(CONFIG.SHEET_ROSTER);
+    if (!sh || sh.getLastRow() < 2) return [];
+    const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues()
+      .map(r => ({ g: String(r[0]).replace(/[^\d]/g, ''), n: String(r[1]).trim().slice(0, 12) }))
+      .filter(r => r.n);
+    const want = String((Number(gi) || 0) + 1);
+    const mine = rows.filter(r => !r.g || r.g === want);
+    return (mine.length ? mine : rows).map(r => r.n).slice(0, 40);
+  } catch (e) {
+    return [];
+  }
 }
 
 function gemini_(parts) {

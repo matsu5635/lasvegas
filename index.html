@@ -48,7 +48,7 @@ table.sc{border-collapse:collapse;font-family:var(--num);white-space:nowrap}
 .sc thead th:first-child{position:sticky;left:0;z-index:3;background:#123766}
 .sc input{width:42px;height:40px;border:0;background:transparent;text-align:center;font:600 18px var(--num)}
 .sc tr.par input{color:var(--dim);font-size:16px}
-.sc .nm{width:84px;text-align:left;font:700 15px "Hiragino Sans","Yu Gothic UI",sans-serif}
+.sc .nm{width:116px;text-align:left;font:700 15px "Hiragino Sans","Yu Gothic UI",sans-serif}
 .lt{display:inline-block;width:20px;color:var(--cy);font:600 14px var(--num)}
 .sc td.ta{background:rgba(98,220,255,.13)}.sc td.tb{background:rgba(255,170,80,.10)}
 .sc td.bd input{color:var(--warn)}
@@ -245,6 +245,10 @@ function buildTable(){
   h+='<tr><th>ペア</th>'+R.map(i=>`<td><select data-k="pair" data-h="${i}" aria-label="${i+1}番のペア">${[1,2,3].map(q=>`<option value="${q}"${g.pair[i]===q?' selected':''}>${L[o]}${L[o+q]}</option>`).join('')}</select></td>`).join('')+'<td></td></tr>';
   h+='<tr class="rs"><th>結果</th>'+R.map(i=>`<td id="r${i}"></td>`).join('')+'<td></td></tr></tbody></table>';
   $('#tbl').innerHTML=h;
+  const [a,b,c,d]=L.slice(o,o+4);
+  $('.legend .la').textContent=a+'のペア';
+  const rl={r:`毎ホール入れ替え（${a}${b}→${a}${c}→${a}${d}）`,1:'ずっと '+a+b,2:'ずっと '+a+c,3:'ずっと '+a+d};
+  document.querySelectorAll('[data-rot]').forEach(x=>x.textContent=rl[x.dataset.rot]);
 }
 function recalc(){
   const g=G(),o=S.cur*4;
@@ -430,7 +434,7 @@ $('#read').addEventListener('click',async()=>{
   const preset=S.groups[gi].names.every(x=>x&&x.trim());
   try{
     const imgs=await Promise.all(ph.map(p=>toB64(p.blob)));
-    const j=await api('read',{images:imgs,names:S.groups[gi].names},{ms:120000,signal:ac.signal});
+    const j=await api('read',{images:imgs,names:S.groups[gi].names,gi},{ms:120000,signal:ac.signal});
     const v=j.result,n=merge(v,gi);
     const navi=(Array.isArray(v&&v.players)?v.players:[]).slice(0,4).map(p=>p&&typeof p.name==='string'?p.name.trim():'');
     const pair=preset&&navi.some(Boolean)?' 名前の対応：'+navi.map((x,i)=>`${S.groups[gi].names[i]}＝${x||'?'}`).join('、')+'。違っていたら、表の名前の方を入れ替えてください。':'';
@@ -445,7 +449,7 @@ $('#read').addEventListener('click',async()=>{
 function merge(v,gi){
   const g=S.groups[gi];let n=0;if(!v||typeof v!=='object')return 0;
   (Array.isArray(v.players)?v.players:[]).slice(0,4).forEach((pl,p)=>{
-    if(pl&&typeof pl.name==='string'&&pl.name.trim()&&!(g.names[p]&&g.names[p].trim()))g.names[p]=pl.name.trim().slice(0,12);
+    if(pl&&typeof pl.name==='string'&&pl.name.trim()){const nw=pl.name.trim().slice(0,12),od=(g.names[p]||'').trim(),sq=x=>x.replace(/[\s　]/g,'');if(!od||(sq(nw).startsWith(sq(od))&&sq(nw)!==sq(od)))g.names[p]=nw}
     (Array.isArray(pl&&pl.scores)?pl.scores:[]).slice(0,H).forEach((s,h)=>{const x=toInt(s,1,20);if(x!=null){g.scores[p][h]=x;n++}});
   });
   (Array.isArray(v.par)?v.par:[]).slice(0,H).forEach((s,h)=>{const x=toInt(s,3,6);if(x!=null)g.par[h]=x});
