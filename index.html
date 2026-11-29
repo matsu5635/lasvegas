@@ -298,7 +298,7 @@ function cardsHTML(list,showG,pz){
 }
 
 /* ---- 共有（GAS） ---- */
-const GAS_URL='';/* GAS のウェブアプリの URL */
+const GAS_URL='https://script.google.com/macros/s/AKfycbxEVTnWbTJXXBa7gel9bYjuAMPfRN0QvRgao6KBiOuKGQKUxUgX2UDxsJbDYpaqYF3r/exec';/* GAS のウェブアプリの URL */
 let code='';try{code=localStorage.getItem('lv_code')||''}catch(e){}
 if(location.hash.length>1){code=decodeURIComponent(location.hash.slice(1));try{localStorage.setItem('lv_code',code)}catch(e){}history.replaceState(null,'',location.pathname+location.search)}
 const online=()=>!!(GAS_URL&&code);
