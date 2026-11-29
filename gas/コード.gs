@@ -123,44 +123,53 @@ function readScore_(images, names, gi) {
     '- プレーヤーは画面の上から（または左から）の順。名前が読めなければ空文字。\n' +
     '返事は次の形の JSON だけ: {"players":[{"name":"","scores":[18個]}],"par":[18個]}';
   const n = Array.isArray(names) ? names.map(x => String(x || '').trim().slice(0, 12)) : [];
-  const roster = roster_(gi);
+  prompt += '\n- 数字は1つずつ確かめる。OUT・IN・合計の欄が写っていれば、読んだ打数の足し算がその欄と合うか確かめ、合わなければ読み直す。';
+  const want = String((Number(gi) || 0) + 1);
+  const roster = roster_();
   if (n.length === 4 && n.every(Boolean)) {
     prompt += '\nこのカートの4人は、次の順です: 1.' + n[0] + ' 2.' + n[1] + ' 3.' + n[2] + ' 4.' + n[3] +
       '\nカートナビの名前はカタカナ・ひらがな・ローマ字・名字だけ・下の名前だけのことがあります。読みを照らし合わせて、players をこの1〜4の順に並べ替えてください。対応が分からない人がいれば、画面の順のままにしてください。';
   }
   if (roster.length) {
-    prompt += '\n参加者の名簿（フルネーム）: ' + roster.join('、') +
-      '\n各 player の name には、カートナビの名前に当たる名簿の人のフルネームを、名簿の書き方のまま入れてください（カタカナや名字だけでも、読みで照らし合わせる）。当たる人がいなければ、カートナビの名前のまま。';
+    prompt += '\n参加者の名簿（フルネーム）: ' + roster.map(r => (r.g ? r.g + '組 ' : '') + r.n).join('、') +
+      '\n各 player の name には、カートナビの名前に当たる名簿の人のフルネームを、名簿の書き方のまま入れてください（カタカナや名字だけでも、読みで照らし合わせる）。' +
+      '\nカートナビに下の名前も出ているときは、名字と下の名前の両方が合う人だけを当てる。同じ名字の人が何人もいて下の名前が無いときは、' + want + '組の人を選ぶ。当たる人がいなければ、カートナビの名前のまま。';
   } else if (n.length === 4 && n.every(Boolean)) {
     prompt += '\nname にはカートナビに出ている名前をそのまま入れてください。';
   }
   const parts = [{ text: prompt }].concat(imgs.map(b => ({ inline_data: { mime_type: 'image/jpeg', data: b } })));
   const res = gemini_(parts);
   if (roster.length && res && Array.isArray(res.players)) {
-    // 念のため：名字だけで返ってきたら、名簿で1人に決まるときだけフルネームに直す
     const sq = x => String(x || '').replace(/[\s　]/g, '');
+    const count = {};
     res.players.forEach(pl => {
       if (!pl || typeof pl.name !== 'string' || !pl.name.trim()) return;
       const k = sq(pl.name);
-      if (roster.some(r => sq(r) === k)) return;
-      const hit = roster.filter(r => sq(r).startsWith(k));
-      if (hit.length === 1) pl.name = hit[0];
+      let hit = roster.filter(r => sq(r.n) === k);
+      if (!hit.length) {
+        // 念のため：名字だけで返ってきたら、名簿で1人に決まるときだけフルネームに直す（同じ名字は、この組の人を優先）
+        hit = roster.filter(r => sq(r.n).startsWith(k));
+        if (hit.length > 1) hit = hit.filter(r => r.g === want);
+        if (hit.length !== 1) return;
+        pl.name = hit[0].n;
+      }
+      if (hit.length === 1 && hit[0].g) count[hit[0].g] = (count[hit[0].g] || 0) + 1;
     });
+    // 写真の人がほとんど別の組の人なら、そのことを画面に知らせる
+    const top = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+    if (top && top !== want && count[top] >= 2 && count[top] > (count[want] || 0)) res.groupHint = Number(top);
   }
   return res;
 }
 
-/* 名簿：その組の人（A列の組が空の人も含む）のフルネーム。シートが無ければ空 */
-function roster_(gi) {
+/* 名簿：[{g:'1', n:'氏名'}]（g は組。空でもよい）。シートが無ければ空 */
+function roster_() {
   try {
     const sh = ss_().getSheetByName(CONFIG.SHEET_ROSTER);
     if (!sh || sh.getLastRow() < 2) return [];
-    const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues()
+    return sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues()
       .map(r => ({ g: String(r[0]).replace(/[^\d]/g, ''), n: String(r[1]).trim().slice(0, 12) }))
-      .filter(r => r.n);
-    const want = String((Number(gi) || 0) + 1);
-    const mine = rows.filter(r => !r.g || r.g === want);
-    return (mine.length ? mine : rows).map(r => r.n).slice(0, 40);
+      .filter(r => r.n).slice(0, 40);
   } catch (e) {
     return [];
   }
@@ -172,7 +181,7 @@ function gemini_(parts) {
   if (!key) throw new Error('Gemini のキー（GEMINI_API_KEY）が入っていません');
   const model = p.getProperty('GEMINI_MODEL') || CONFIG.GEMINI_MODEL;
   const gen = { responseMimeType: 'application/json', temperature: 0 };
-  gen.thinkingConfig = /^gemini-[3-9]/.test(model) ? { thinkingLevel: 'low' } : { thinkingBudget: 1024 };
+  gen.thinkingConfig = /^gemini-[3-9]/.test(model) ? { thinkingLevel: 'low' } : { thinkingBudget: 2048 };
   const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
     method: 'post',
     contentType: 'application/json',

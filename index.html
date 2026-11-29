@@ -435,7 +435,10 @@ $('#read').addEventListener('click',async()=>{
   try{
     const imgs=await Promise.all(ph.map(p=>toB64(p.blob)));
     const j=await api('read',{images:imgs,names:S.groups[gi].names,gi},{ms:120000,signal:ac.signal});
-    const v=j.result,n=merge(v,gi);
+    const v=j.result;
+    if(S.mode===8&&v&&(v.groupHint===1||v.groupHint===2)&&v.groupHint!==gi+1){
+      msg(`この写真は${v.groupHint}組目の人のようです。表には入れていません。上で「${v.groupHint}組目」を選んでから、もう一度「読み取る」を押してください。`,'ng');return}
+    const n=merge(v,gi);
     const navi=(Array.isArray(v&&v.players)?v.players:[]).slice(0,4).map(p=>p&&typeof p.name==='string'?p.name.trim():'');
     const pair=preset&&navi.some(Boolean)?' 名前の対応：'+navi.map((x,i)=>`${S.groups[gi].names[i]}＝${x||'?'}`).join('、')+'。違っていたら、表の名前の方を入れ替えてください。':'';
     msg(n?`${n}個の数字を読み取りました。表の数字が画面と合っているか確かめてください。${pair}`:'数字が見つかりませんでした。写真を撮り直すか、表に手で入れてください。',n?'ok':'ng');
