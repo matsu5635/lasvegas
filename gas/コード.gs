@@ -121,7 +121,8 @@ function readScore_(images, names, gi) {
     '- 打数がパーとの差（+1、0、-1、E など）で表示されている場合は、パーを足して打数に直す。\n' +
     '- 読めない数字は推測せず null。\n' +
     '- プレーヤーは画面の上から（または左から）の順。名前が読めなければ空文字。\n' +
-    '返事は次の形の JSON だけ: {"players":[{"name":"","scores":[18個]}],"par":[18個]}';
+    '- out・in には、その人の OUT（前半）・IN（後半）の合計欄に書かれている数字をそのまま入れる（自分で足し算しない。欄が写っていなければ null）。\n' +
+    '返事は次の形の JSON だけ: {"players":[{"name":"","scores":[18個],"out":null,"in":null}],"par":[18個]}';
   const n = Array.isArray(names) ? names.map(x => String(x || '').trim().slice(0, 12)) : [];
   prompt += '\n- 数字は1つずつ確かめる。OUT・IN・合計の欄が写っていれば、読んだ打数の足し算がその欄と合うか確かめ、合わなければ読み直す。';
   const want = String((Number(gi) || 0) + 1);

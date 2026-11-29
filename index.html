@@ -441,7 +441,9 @@ $('#read').addEventListener('click',async()=>{
     const n=merge(v,gi);
     const navi=(Array.isArray(v&&v.players)?v.players:[]).slice(0,4).map(p=>p&&typeof p.name==='string'?p.name.trim():'');
     const pair=preset&&navi.some(Boolean)?' 名前の対応：'+navi.map((x,i)=>`${S.groups[gi].names[i]}＝${x||'?'}`).join('、')+'。違っていたら、表の名前の方を入れ替えてください。':'';
-    msg(n?`${n}個の数字を読み取りました。表の数字が画面と合っているか確かめてください。${pair}`:'数字が見つかりませんでした。写真を撮り直すか、表に手で入れてください。',n?'ok':'ng');
+    const bad=n?sumCheck(v,gi):[];
+    if(bad.length)msg(`${n}個の数字を読み取りましたが、合計が合わない所があります：${bad.join('、')}。その人の数字を写真と見比べて、表で直してください。${pair}`,'ng');
+    else msg(n?`${n}個の数字を読み取りました。表の数字が画面と合っているか確かめてください。${pair}`:'数字が見つかりませんでした。写真を撮り直すか、表に手で入れてください。',n?'ok':'ng');
   }catch(e){
     msg(ac.signal.aborted?'中止しました。':e.name==='AbortError'?'時間がかかりすぎました。もう一度押してください。':e.code==='passcode'?'合言葉が違います。':
       /Gemini|キー/.test(e.message||'')?'読み取りの仕組みでエラーが出ました（幹事さんに伝えてください）：'+String(e.message).slice(0,80):
@@ -449,6 +451,20 @@ $('#read').addEventListener('click',async()=>{
     if(e.code==='passcode')badCode();
   }finally{scanUI(false);ac=null}
 });
+/* 読んだ打数の足し算と、カートナビの OUT・IN の合計欄が合うか */
+function sumCheck(v,gi){
+  const out=[];
+  (Array.isArray(v&&v.players)?v.players:[]).slice(0,4).forEach((pl,p)=>{
+    const sc=(Array.isArray(pl&&pl.scores)?pl.scores:[]).map(s=>toInt(s,1,20));
+    [['out',0,'前半'],['in',9,'後半']].forEach(([k,a,lb])=>{
+      const shown=toInt(pl&&pl[k],9,200),part=R.slice(a,a+9).map(h=>sc[h]);
+      if(shown==null||part.some(x=>x==null))return;
+      const sum=part.reduce((x,y)=>x+y,0);
+      if(sum!==shown)out.push(`${nm(gi,p)}の${lb}（読んだ数字の合計 ${sum}、画面の合計 ${shown}）`);
+    });
+  });
+  return out;
+}
 function merge(v,gi){
   const g=S.groups[gi];let n=0;if(!v||typeof v!=='object')return 0;
   (Array.isArray(v.players)?v.players:[]).slice(0,4).forEach((pl,p)=>{
