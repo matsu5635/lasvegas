@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="ja" data-anim="on">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ラスベガス計算</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600&display=swap">
+<style>
+/* VOICE: コックピット風（HUD）。ラウンド中にカートで片手で使う道具
+   IDEA: カートナビの画面を「スキャン」して得点盤に映す計器
+   PICTURE: 写真→読み取り中のリング→スコア表と順位カード
+   COLOUR and TYPE: 濃紺〜青の地、水色の光る縁、＋は緑・−は赤・反転は黄。数字は Bahnschrift
+   LAYOUT: 上から 写真 → スコア表 → 結果 → ルール。スマホ1列 */
+:root{color-scheme:dark;--cy:#62dcff;--cy2:#2b6cb0;--ink:#eaf5ff;--dim:#93b6d8;--ok:#3fe081;--ng:#ff5d5d;--warn:#ffd23f;--glass:rgba(9,32,70,.74);--num:Bahnschrift,"Barlow Semi Condensed","Arial Narrow",sans-serif}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;color:var(--ink);font:16px/1.5 "Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;overflow-x:clip;min-height:100vh;
+background:linear-gradient(rgba(98,220,255,.05) 1px,transparent 1px) 0 0/28px 28px,linear-gradient(90deg,rgba(98,220,255,.05) 1px,transparent 1px) 0 0/28px 28px,radial-gradient(ellipse at 50% 25%,#14468a 0%,#082456 45%,#030f26 85%) fixed}
+.bgfx{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+.bgfx svg{position:absolute;left:50%;top:30%;width:900px;height:900px;margin:-450px 0 0 -450px;opacity:.16;animation:spin 90s linear infinite}
+.bgfx i{position:absolute;left:0;right:0;top:0;height:30vh;background:linear-gradient(transparent,rgba(98,220,255,.07),transparent);animation:flow 9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes flow{from{transform:translateY(-40vh)}to{transform:translateY(110vh)}}
+main{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:14px max(3vw,10px) 60px;display:grid;gap:14px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:26px;line-height:1.1;letter-spacing:.02em}h1 small{display:block;font:600 13px var(--num);color:var(--cy);letter-spacing:.2em}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+button,select,input{font:inherit;color:inherit}
+.btn{min-height:44px;padding:0 16px;border:1px solid rgba(98,220,255,.5);background:rgba(20,70,130,.55);border-radius:0;cursor:pointer;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);font-weight:700}
+.btn.on{background:linear-gradient(#3aa7e0,#1d5fa8);border-color:var(--cy);color:#fff}
+.btn.big{min-height:56px;font-size:19px;padding:0 24px}
+.btn:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+.btn:disabled{opacity:.45}
+.pn{position:relative;padding:14px 14px 16px;border:2px solid transparent;background:linear-gradient(var(--glass),rgba(4,18,44,.84)) padding-box,linear-gradient(135deg,#8ff0ff,var(--cy2) 35%,#123a70 65%,#8ff0ff) border-box;clip-path:polygon(16px 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%,0 16px)}
+.hd{margin:0 0 10px;font-size:18px;font-weight:700}.hd b{font:600 13px var(--num);color:var(--cy);letter-spacing:.18em;margin-right:8px}
+.note{color:var(--dim);font-size:14px;margin:6px 0 0}
+#msg{min-height:1.5em;margin:8px 0 0;font-weight:700}#msg.ok{color:var(--ok)}#msg.ng{color:var(--ng)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.file{position:relative;overflow:hidden}.file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.line{margin:0 0 12px;padding:10px 12px;border-left:4px solid var(--warn);background:rgba(255,210,63,.10);font-size:15px;font-weight:700}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.thumbs div{position:relative;width:92px;height:92px;border:1px solid var(--cy);overflow:hidden}
+.thumbs img{width:100%;height:100%;object-fit:cover}
+.thumbs button{position:absolute;right:0;top:0;width:32px;height:32px;border:0;background:rgba(0,0,0,.7);color:#fff;font-size:18px;cursor:pointer}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.sc{border-collapse:collapse;font-family:var(--num);white-space:nowrap}
+.sc th,.sc td{border:1px solid rgba(98,220,255,.22);padding:0;text-align:center;height:40px}
+.sc thead th{background:rgba(98,220,255,.12);color:var(--cy);font-weight:600;min-width:42px}
+.sc tbody th{position:sticky;left:0;z-index:2;background:#0b2a58;text-align:left;padding:0 6px;font-family:inherit;font-size:14px}
+.sc thead th:first-child{position:sticky;left:0;z-index:3;background:#123766}
+.sc input{width:42px;height:40px;border:0;background:transparent;text-align:center;font:600 18px var(--num)}
+.sc tr.par input{color:var(--dim);font-size:16px}
+.sc .nm{width:84px;text-align:left;font:700 15px "Hiragino Sans","Yu Gothic UI",sans-serif}
+.lt{display:inline-block;width:20px;color:var(--cy);font:600 14px var(--num)}
+.sc td.ta{background:rgba(98,220,255,.13)}.sc td.tb{background:rgba(255,170,80,.10)}
+.sc td.bd input{color:var(--warn)}
+.sc select{height:40px;width:52px;border:0;background:#0d3264;font:600 15px var(--num);text-align:center}
+.sc td.tot{min-width:52px;font-weight:600;font-size:17px;padding:0 4px}
+.rs td{font-size:12px;line-height:1.15;padding:2px 3px;min-width:54px}
+.rs b{display:block;font-size:15px}.rs .fl{color:var(--warn)}
+.pos{color:var(--ok)}.neg{color:var(--ng)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--dim);margin-top:8px}
+.legend span::before{content:"";display:inline-block;width:12px;height:12px;margin-right:4px;vertical-align:-1px}
+.legend .la::before{background:rgba(98,220,255,.35)}.legend .lb::before{background:rgba(255,170,80,.3)}.legend .lw::before{background:var(--warn)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.card{position:relative;aspect-ratio:1;padding:10px;border:2px solid transparent;background:linear-gradient(rgba(14,46,96,.85),rgba(5,20,48,.92)) padding-box,linear-gradient(135deg,var(--cy),#173f78) border-box;clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px);display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center}
+.card.top{background:repeating-linear-gradient(135deg,rgba(98,220,255,.10) 0 8px,transparent 8px 16px),linear-gradient(rgba(14,46,96,.9),rgba(5,20,48,.95)) padding-box,linear-gradient(135deg,#bff6ff,var(--cy)) border-box}
+.card .tag{position:absolute;left:10px;top:8px;font:600 15px var(--num);color:var(--cy)}
+.card .gp{position:absolute;right:12px;top:8px;font-size:12px;color:var(--dim)}
+.card .who{font-size:19px;font-weight:700;margin-top:8px;overflow:hidden;text-overflow:ellipsis;max-width:100%;white-space:nowrap}
+.card .box{position:absolute;right:8px;bottom:8px;min-width:76px;padding:4px 8px;border:1px solid currentColor;font:600 clamp(24px,7vw,32px)/1 var(--num);text-align:right}
+.card .yen{font-size:13px;color:var(--dim);margin-top:4px}
+.opts{display:grid;gap:10px}
+.opts label{display:flex;gap:10px;align-items:center;min-height:44px}
+.opts input[type=checkbox]{width:24px;height:24px;accent-color:#3aa7e0}
+.opts input[type=number]{width:110px;height:44px;padding:0 8px;background:#0d3264;border:1px solid rgba(98,220,255,.5);font:600 18px var(--num)}
+.tg{cursor:pointer}
+.tg input{position:absolute;opacity:0;width:1px;height:1px}
+.sw{flex:none;position:relative;width:92px;height:40px;border:2px solid rgba(98,220,255,.5);background:#0b2348;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}
+.sw::before{content:"";position:absolute;left:4px;top:4px;width:36px;height:28px;background:#5b7799;transition:transform .15s}
+.sw::after{content:"OFF";position:absolute;right:10px;top:0;font:600 16px/36px var(--num);color:var(--dim)}
+.tg input:checked+.sw{background:linear-gradient(#2f9be0,#1c5ea8);border-color:var(--cy)}
+.tg input:checked+.sw::before{transform:translateX(48px);background:#eaf5ff}
+.tg input:checked+.sw::after{content:"ON";left:12px;right:auto;color:#fff}
+.tg input:focus-visible+.sw{outline:2px solid var(--warn);outline-offset:2px}
+.tg small{color:var(--dim);font-size:13px}
+.tg.off{opacity:.45}
+.st{margin:0 0 8px;font-weight:700}.st.ok{color:var(--ok)}.st.ng{color:var(--ng)}.st.wait{color:var(--warn)}
+#pass{height:48px;width:220px;padding:0 10px;background:#0d3264;border:1px solid rgba(98,220,255,.5);font-size:18px}
+.sub{margin:16px 0 4px;font-size:15px;color:var(--cy)}
+.prz{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.card .pz{font-weight:700;color:var(--warn);font-size:14px;margin-top:2px}
+.npl{display:flex;gap:8px;align-items:center;font-weight:700}
+.npl select{min-height:44px;padding:0 8px;background:#0d3264;border:1px solid rgba(98,220,255,.5);font-size:16px;max-width:70vw}
+.pay{margin:0;padding-left:1.2em;font-size:16px}.pay li{margin:4px 0}.pay b{font-family:var(--num);color:var(--warn)}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--cy);font-weight:700}
+#scan{position:fixed;inset:0;z-index:50;background:rgba(2,10,28,.86);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;overflow:hidden}
+#scan[hidden]{display:none}
+.ring{position:relative;width:min(70vw,300px);aspect-ratio:1}
+.ring svg{width:100%;height:100%;overflow:visible}
+.ring g{transform-origin:0 0}
+.r1{animation:spin 1.6s linear infinite}.r2{animation:spin 2.6s linear infinite reverse}.r3{animation:spin 1s linear infinite}
+.cn{position:absolute;width:34px;height:34px;border:3px solid var(--warn);animation:lock 1.8s ease-in-out infinite}
+.cn.a{left:0;top:0;border-right:0;border-bottom:0}.cn.b{right:0;top:0;border-left:0;border-bottom:0;--x:-1}.cn.c{left:0;bottom:0;border-right:0;border-top:0;--y:-1}.cn.d{right:0;bottom:0;border-left:0;border-top:0;--x:-1;--y:-1}
+@keyframes lock{0%,100%{transform:translate(calc(var(--x,1)*-18px),calc(var(--y,1)*-18px)) rotate(-20deg);opacity:.4}55%,80%{transform:none;opacity:1}}
+.big2{font-size:clamp(34px,10vw,52px);font-weight:800;margin:10px 0 0;letter-spacing:.1em}
+.sm2{font:600 14px var(--num);color:var(--cy);letter-spacing:.3em;margin:0}
+.scanline{position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,transparent,var(--cy),transparent);animation:flow 2.2s linear infinite}
+html[data-anim=off] *,html[data-anim=off] *::before{animation:none!important;transition:none!important}
+@media(max-width:600px){h1{font-size:22px}.hd{font-size:16px}.btn{padding:0 12px}}
+</style>
+</head>
+<body>
+<div class="bgfx" aria-hidden="true"><svg viewBox="-100 -100 200 200"><circle r="96" fill="none" stroke="#62dcff" stroke-width=".6" stroke-dasharray="1 3"/><circle r="80" fill="none" stroke="#62dcff" stroke-width=".4"/><circle r="62" fill="none" stroke="#62dcff" stroke-width="2" stroke-dasharray="30 12 4 12"/></svg><i></i></div>
+<main>
+<header>
+  <h1><small>◆ LAS VEGAS</small>ラスベガス計算</h1>
+  <div class="seg" role="group" aria-label="人数">
+    <button class="btn" id="m4">1組 4人</button><button class="btn" id="m8">2組 8人</button>
+  </div>
+</header>
+
+<div class="seg" id="tabs" role="tablist"></div>
+
+<section class="pn" id="linkP">
+  <h2 class="hd"><b>◆ LINK</b>みんなと共有</h2>
+  <p class="st" id="linkS"></p>
+  <div class="row" id="passRow"><input id="pass" type="password" placeholder="合言葉" autocomplete="off" aria-label="合言葉"><button class="btn on" id="passB">つなぐ</button></div>
+  <div class="row"><button class="btn" id="chg" hidden>合言葉を入れ直す</button></div>
+</section>
+
+<section class="pn">
+  <h2 class="hd"><b>◆ CAPTURE</b><span id="capT">写真の読み取り</span></h2>
+  <p class="line" id="lineNote" hidden></p>
+  <div class="row">
+    <label class="btn big file on" id="camL">カメラで撮る<input type="file" id="cam" accept="image/*" capture="environment"></label>
+    <label class="btn big file" id="pickL">写真を選ぶ<input type="file" id="pick" accept="image/*" multiple></label>
+    <button class="btn big" id="read" disabled>読み取る</button>
+  </div>
+  <div class="thumbs" id="thumbs"></div>
+  <p id="msg"></p>
+  <p class="note">前半（OUT）と後半（IN）が別の画面なら、2枚とも入れてから「読み取る」を押してください。読み取った後は、下の表で数字を確かめて、違う所は直接直せます。</p>
+</section>
+
+<section class="pn">
+  <h2 class="hd"><b>◆ SCORE</b>スコア表</h2>
+  <div class="scroll" id="tbl"></div>
+  <div class="legend"><span class="la">Aのペア</span><span class="lb">相手ペア</span><span class="lw">バーディー以下</span><span>結果の黄色＝ひっくり返した数字</span></div>
+  <div class="row" style="margin-top:10px"><span style="color:var(--dim);font-size:14px">ペアを一括で:</span>
+    <button class="btn" data-rot="r">毎ホール入れ替え（AB→AC→AD）</button><button class="btn" data-rot="1">ずっと AB</button><button class="btn" data-rot="2">ずっと AC</button><button class="btn" data-rot="3">ずっと AD</button>
+  </div>
+</section>
+
+<section class="pn">
+  <h2 class="hd"><b>◆ RESULT</b><span id="resT">結果</span></h2>
+  <div class="cards" id="cards"></div>
+  <p class="note" id="done"></p>
+  <div id="allWrap" hidden>
+    <h2 class="hd" style="margin-top:16px"><b>◆ RANKING</b>8人の順位</h2>
+    <div class="cards" id="all"></div>
+  </div>
+  <div id="npWrap"></div>
+  <div id="payWrap" hidden>
+    <h2 class="hd" style="margin-top:16px"><b>◆ PRIZE</b>賞金のまとめ</h2>
+    <ul class="pay" id="pay"></ul>
+  </div>
+</section>
+
+<section class="pn">
+  <h2 class="hd"><b>◆ RULE</b>ルールと設定</h2>
+  <div class="opts">
+    <label class="tg" id="tgFlip"><input type="checkbox" id="oFlip" role="switch"><span class="sw" aria-hidden="true"></span><span><b>バーディーでひっくり返す</b><br><small>バーディーを取ったら、相手ペアの数字を 56→65 にする</small></span></label>
+    <label class="tg" id="tgCancel"><input type="checkbox" id="oCancel" role="switch"><span class="sw" aria-hidden="true"></span><span><b>両方バーディーなら打ち消し</b><br><small>両方のペアにバーディーがあれば、ひっくり返さない</small></span></label>
+    <label>1点あたり <input type="number" id="oYen" min="0" step="10" inputmode="numeric"> 円（0なら点数だけ）</label>
+    <label class="tg"><input type="checkbox" id="oAnim" role="switch"><span class="sw" aria-hidden="true"></span><span><b>画面の動き</b></span></label>
+  </div>
+  <h3 class="sub">順位の賞金（0なら出しません）</h3>
+  <div class="opts prz">
+    <label>1位 <input type="number" data-pz="0" min="0" step="1000" inputmode="numeric"> 円</label>
+    <label>2位 <input type="number" data-pz="1" min="0" step="1000" inputmode="numeric"> 円</label>
+    <label>3位 <input type="number" data-pz="2" min="0" step="1000" inputmode="numeric"> 円</label>
+  </div>
+  <h3 class="sub">ニアピン（ホールを入れると、結果の所に選ぶ欄が出ます）</h3>
+  <div class="opts prz">
+    <label>ホール <input type="number" data-nh="0" min="1" max="18" inputmode="numeric"> 番</label>
+    <label>ホール <input type="number" data-nh="1" min="1" max="18" inputmode="numeric"> 番</label>
+    <label>1か所 <input type="number" id="npAmt" min="0" step="500" inputmode="numeric"> 円</label>
+  </div>
+  <div class="row" style="margin-top:12px"><button class="btn on" id="preset">松久杯（12/5）の設定を入れる</button></div>
+  <p class="note">2組8人、賞金（1位 8,000円・2位 4,000円・3位 2,000円）、ニアピン（4番・14番 各1,000円）を入れます。打数は消しません。</p>
+  <details><summary>計算のしかた</summary>
+    <p class="note">ペアの2人の打数を、少ない方を十の位にしてつなぎます（4と5→45）。両ペアの数字の差が点数で、少ないペアの2人が＋、相手の2人が−になります。10打以上は、そのままつなぎます（4と10→410）。パーが入っていないホールは、バーディーの判定をしません。4人そろっていないホールは計算しません。</p>
+  </details>
+  <div class="row" style="margin-top:8px"><button class="btn" id="reset">新しいラウンド（全部消す）</button></div>
+</section>
+</main>
+
+<div id="scan" hidden role="status" aria-live="polite">
+  <div class="scanline"></div>
+  <div class="ring">
+    <svg viewBox="-100 -100 200 200"><g class="r1"><circle r="92" fill="none" stroke="#62dcff" stroke-width="3" stroke-dasharray="120 40 20 40"/></g><g class="r2"><circle r="74" fill="none" stroke="#9ff0ff" stroke-width="6" stroke-dasharray="2 7"/></g><g class="r3"><circle r="56" fill="none" stroke="#ffd23f" stroke-width="2" stroke-dasharray="70 30"/></g><text y="10" text-anchor="middle" fill="#eaf5ff" font-size="26" font-family="Bahnschrift,sans-serif" id="secT">0</text></svg>
+    <span class="cn a"></span><span class="cn b"></span><span class="cn c"></span><span class="cn d"></span>
+  </div>
+  <p class="big2">読み取り中</p><p class="sm2">SCANNING SCORE</p>
+  <button class="btn" id="stop" style="margin-top:14px">中止</button>
+</div>
+
+<script>
+{
+const H=18,R=[...Array(H).keys()],L='ABCDEFGH';
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const blankG=()=>({names:['','','',''],par:Array(H).fill(null),scores:[0,1,2,3].map(()=>Array(H).fill(null)),pair:R.map(h=>h%3+1)});
+const fresh=()=>({mode:4,cur:0,anim:!matchMedia('(prefers-reduced-motion: reduce)').matches,rule:{flip:true,cancel:true,yen:0},prize:[0,0,0],np:{holes:[null,null],amt:0,who:[null,null]},groups:[blankG(),blankG()]});
+let S=fresh();
+try{const j=JSON.parse(localStorage.getItem('lasvegas1')||'null');if(j&&Array.isArray(j.groups)&&j.groups.length===2)S=Object.assign(S,j)}catch(e){}
+const photos=[[],[]];
+const save=()=>{try{localStorage.setItem('lasvegas1',JSON.stringify(S))}catch(e){}};
+const G=()=>S.groups[S.cur];
+const nm=(gi,p)=>S.groups[gi].names[p]||L[gi*4+p]+'さん';
+const toInt=(v,lo,hi)=>{const n=parseInt(String(v).replace(/[^\d]/g,''),10);return n>=lo&&n<=hi?n:null};
+
+/* ---- 計算 ---- */
+function hole(g,h){
+  const sc=g.scores.map(r=>r[h]);
+  if(sc.some(v=>!(v>0)))return null;
+  const p=g.pair[h],t1=[0,p],t2=[1,2,3].filter(i=>i!==p),par=g.par[h];
+  const bird=t=>par>0&&t.some(i=>sc[i]<=par-1);
+  const b1=bird(t1),b2=bird(t2);let f1=false,f2=false;
+  if(S.rule.flip){if(b1&&!b2)f2=true;else if(b2&&!b1)f1=true;else if(b1&&b2&&!S.rule.cancel)f1=f2=true}
+  const num=(t,f)=>{const a=t.map(i=>sc[i]).sort((x,y)=>x-y);if(f)a.reverse();return{s:a.join(''),n:+a.join('')}};
+  const n1=num(t1,f1),n2=num(t2,f2),d=Math.abs(n1.n-n2.n),pts=[0,0,0,0];
+  const win=n1.n<n2.n?t1:n2.n<n1.n?t2:null;
+  if(win)[0,1,2,3].forEach(i=>pts[i]=win.includes(i)?d:-d);
+  return{t1,t2,n1,n2,f1,f2,d,pts,win};
+}
+function totals(g){const t=[0,0,0,0];let n=0;R.forEach(h=>{const r=hole(g,h);if(r){n++;r.pts.forEach((v,i)=>t[i]+=v)}});return{t,n}}
+const sign=v=>v>0?'+'+v:String(v);
+const yen=v=>S.rule.yen>0?(v>0?'+':'')+(v*S.rule.yen).toLocaleString('ja-JP')+'円':'';
+
+/* ---- 表 ---- */
+function buildTable(){
+  const g=G(),o=S.cur*4;
+  let h='<table class="sc"><thead><tr><th>ホール</th>'+R.map(i=>`<th>${i+1}</th>`).join('')+'<th>得点</th></tr></thead><tbody>';
+  h+='<tr class="par"><th>パー</th>'+R.map(i=>`<td><input data-k="par" data-h="${i}" value="${g.par[i]??''}" inputmode="numeric" aria-label="${i+1}番パー"></td>`).join('')+'<td class="tot" id="parT"></td></tr>';
+  g.names.forEach((n,p)=>{h+=`<tr><th><span class="lt">${L[o+p]}</span><input class="nm" data-k="name" data-p="${p}" value="${esc(n)}" placeholder="名前" aria-label="${L[o+p]}の名前"></th>`+R.map(i=>`<td data-c="${p}-${i}"><input data-k="sc" data-p="${p}" data-h="${i}" value="${g.scores[p][i]??''}" inputmode="numeric" aria-label="${L[o+p]} ${i+1}番"></td>`).join('')+`<td class="tot" id="st${p}"></td></tr>`});
+  h+='<tr><th>ペア</th>'+R.map(i=>`<td><select data-k="pair" data-h="${i}" aria-label="${i+1}番のペア">${[1,2,3].map(q=>`<option value="${q}"${g.pair[i]===q?' selected':''}>${L[o]}${L[o+q]}</option>`).join('')}</select></td>`).join('')+'<td></td></tr>';
+  h+='<tr class="rs"><th>結果</th>'+R.map(i=>`<td id="r${i}"></td>`).join('')+'<td></td></tr></tbody></table>';
+  $('#tbl').innerHTML=h;
+}
+function recalc(){
+  const g=G(),o=S.cur*4;
+  R.forEach(h=>{
+    const r=hole(g,h),cell=$('#r'+h),p=g.pair[h];
+    [0,1,2,3].forEach(i=>{const td=document.querySelector(`[data-c="${i}-${h}"]`);if(!td)return;
+      td.classList.toggle('ta',i===0||i===p);td.classList.toggle('tb',!(i===0||i===p));
+      const v=g.scores[i][h];td.classList.toggle('bd',g.par[h]>0&&v>0&&v<=g.par[h]-1)});
+    if(!r){cell.innerHTML='';return}
+    const lab=t=>t.map(i=>L[o+i]).join('');
+    cell.innerHTML=`<span class="${r.f1?'fl':''}">${r.n1.s}</span>:<span class="${r.f2?'fl':''}">${r.n2.s}</span><b class="${r.win?'pos':''}">${r.win?lab(r.win)+' +'+r.d:'引分'}</b>`;
+  });
+  const T=totals(g);
+  T.t.forEach((v,i)=>{const c=$('#st'+i);c.textContent=sign(v);c.className='tot '+(v>0?'pos':v<0?'neg':'')});
+  const ps=g.par.filter(v=>v>0);$('#parT').textContent=ps.length?ps.reduce((a,b)=>a+b,0):'';
+  $('#done').textContent=T.n?`${T.n}ホール分を計算しました（4人そろったホールだけ）。`:'4人のスコアがそろったホールから計算します。';
+  $('#resT').textContent=S.mode===8?`${S.cur+1}組目の結果`:'結果';
+  const pl=players(),started=(S.mode===8?[0,1]:[S.cur]).some(gi=>totals(S.groups[gi]).n>0);
+  const pz=prizes(pl,started);
+  if(S.mode===8){
+    $('#cards').innerHTML=cardsHTML(pl.filter(x=>Math.floor(x.k/4)===S.cur),false,null);
+    $('#all').innerHTML=cardsHTML(pl,true,pz);
+  }else $('#cards').innerHTML=cardsHTML(pl,false,pz);
+  $('#allWrap').hidden=S.mode!==8;
+  const hs=S.np.holes;
+  $('#npWrap').innerHTML=hs.some(h=>h)?'<h2 class="hd" style="margin-top:16px"><b>◆ NEAR PIN</b>ニアピン</h2><div class="row">'+hs.map((h,j)=>h?`<label class="npl">${h}番 <select data-np="${j}"><option value="">まだ決まっていない</option>${pl.map(p=>`<option value="${p.k}"${S.np.who[j]===p.k?' selected':''}>${p.letter} ${esc(p.name)}</option>`).join('')}<option value="-1"${S.np.who[j]===-1?' selected':''}>該当なし（BM賞か持ち越し）</option></select></label>`:'').join('')+'</div>':'';
+  const rows=pl.map(x=>({x,p:pz[x.k]})).filter(r=>r.p&&(r.p.total>0||r.p.tie));
+  const none=hs.map((h,j)=>h&&S.np.who[j]===-1?`<li>${h}番のニアピン：該当なし（BM賞か持ち越し）</li>`:'').join('');
+  $('#pay').innerHTML=rows.sort((a,b)=>b.p.total-a.p.total).map(({x,p})=>`<li>${x.letter} ${esc(x.name)}　<b>${p.total.toLocaleString('ja-JP')}円</b>（${p.parts.join('・')}${p.tie?(p.parts.length?'・':'')+'同点のため順位の賞金は相談':''}）</li>`).join('')+none;
+  $('#payWrap').hidden=!(rows.length||none);
+}
+function players(){
+  const out=[];(S.mode===8?[0,1]:[S.cur]).forEach(gi=>{const t=totals(S.groups[gi]).t;t.forEach((v,i)=>out.push({k:gi*4+i,name:nm(gi,i),letter:L[gi*4+i],pt:v,gp:(gi+1)+'組'}))});return out;
+}
+function prizes(list,started){
+  const r={};
+  list.forEach(x=>{
+    const rank=list.filter(y=>y.pt>x.pt).length+1,tied=list.filter(y=>y.pt===x.pt).length;
+    const parts=[];let total=0,tie=false;
+    if(started&&rank<=3&&S.prize[rank-1]>0){if(tied>1)tie=true;else{total+=S.prize[rank-1];parts.push(`${rank}位 ${S.prize[rank-1].toLocaleString('ja-JP')}円`)}}
+    S.np.holes.forEach((h,j)=>{if(h&&S.np.who[j]===x.k&&S.np.amt>0){total+=S.np.amt;parts.push(`ニアピン${h}番 ${S.np.amt.toLocaleString('ja-JP')}円`)}});
+    r[x.k]={total,parts,tie};
+  });
+  return r;
+}
+function cardsHTML(list,showG,pz){
+  const s=[...list].sort((a,b)=>b.pt-a.pt);
+  return s.map(x=>{const rank=s.filter(y=>y.pt>x.pt).length+1;const cl=x.pt>0?'pos':x.pt<0?'neg':'';const p=pz&&pz[x.k];
+    const pzl=p?(p.parts.map(t=>`<div class="pz">${t}</div>`).join('')+(p.tie?'<div class="pz">同点（賞金は相談）</div>':'')):'';
+    return `<div class="card${rank===1&&x.pt>0?' top':''}"><span class="tag">${rank}位 ${x.letter}</span>${showG?`<span class="gp">${x.gp}</span>`:''}<div class="who">${esc(x.name)}</div><div class="yen">${yen(x.pt)}</div>${pzl}<div class="box ${cl}">${sign(x.pt)}</div></div>`}).join('');
+}
+
+/* ---- 共有（GAS） ---- */
+const GAS_URL='';/* GAS のウェブアプリの URL */
+let code='';try{code=localStorage.getItem('lv_code')||''}catch(e){}
+if(location.hash.length>1){code=decodeURIComponent(location.hash.slice(1));try{localStorage.setItem('lv_code',code)}catch(e){}history.replaceState(null,'',location.pathname+location.search)}
+const online=()=>!!(GAS_URL&&code);
+const dirty={g0:false,g1:false,set:false};
+let flushT=null,busy=false,lastSync=null,pendRebuild=false;
+function status(t,c){const s=$('#linkS');s.textContent=t;s.className='st '+(c||'')}
+function showLink(){
+  $('#passRow').hidden=online();$('#chg').hidden=!online();
+  if(!GAS_URL)status('準備中：まだ共有の仕組みにつながっていません。この端末だけで計算できます。','');
+  else if(!code)status('この端末だけで計算中。合言葉を入れると、皆で同じスコアと順位を見られます。','');
+}
+function stamp(){lastSync=new Date();status('● 共有中　'+lastSync.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit'})+' 更新','ok')}
+async function api(action,data,o){
+  o=o||{};const c=new AbortController(),t=setTimeout(()=>c.abort(),o.ms||20000);
+  if(o.signal)o.signal.addEventListener('abort',()=>c.abort());
+  try{
+    const r=await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({action,code},data||{})),signal:c.signal});
+    const j=await r.json();
+    if(!j.ok){const e=new Error(j.message||j.error);e.code=j.error;throw e}
+    return j;
+  }finally{clearTimeout(t)}
+}
+const settingsOf=()=>({mode:S.mode,rule:S.rule,prize:S.prize,np:S.np});
+function touch(k){save();if(!online())return;dirty[k]=true;clearTimeout(flushT);flushT=setTimeout(flush,700);status('保存中…','wait')}
+async function flush(){
+  if(busy){clearTimeout(flushT);flushT=setTimeout(flush,500);return}
+  busy=true;let k=null;
+  try{
+    for(k of ['g0','g1','set']){
+      if(!dirty[k])continue;dirty[k]=false;
+      const j=k==='set'?await api('saveSettings',{settings:settingsOf()}):await api('saveGroup',{gi:+k[1],group:S.groups[+k[1]]});
+      applyServer(j.state,k);
+    }
+    k=null;stamp();
+  }catch(e){
+    if(k)dirty[k]=true;
+    if(e.code==='passcode')return badCode();
+    status('つながりません。電波の良い所で自動でやり直します。','ng');clearTimeout(flushT);flushT=setTimeout(flush,5000);
+  }finally{busy=false}
+}
+function tblFocused(){const a=document.activeElement;return a&&$('#tbl').contains(a)}
+function applyServer(st,just){
+  let rebuild=false,top=false;
+  [0,1].forEach(gi=>{
+    const k='g'+gi,sg=st.groups[gi];
+    if(k===just){S.groups[gi].rev=sg.rev;return}
+    if(dirty[k])return;
+    if((S.groups[gi].rev??-1)!==sg.rev){S.groups[gi]=sg;if(gi===S.cur)rebuild=true}
+  });
+  if(just==='set')S.setRev=st.setRev;
+  else if(!dirty.set&&(S.setRev??-1)!==st.setRev){['mode','rule','prize','np'].forEach(k=>S[k]=st[k]);S.setRev=st.setRev;top=true}
+  save();
+  if(top){syncOpts();if(tblFocused())pendRebuild=true;else{renderTop();return}}
+  if(rebuild){if(tblFocused())pendRebuild=true;else buildTable()}
+  recalc();
+}
+$('#tbl').addEventListener('focusout',()=>setTimeout(()=>{if(pendRebuild&&!tblFocused()){pendRebuild=false;renderTop()}},50));
+async function poll(){
+  if(!online()||busy||document.hidden||Object.values(dirty).some(Boolean))return;
+  try{const j=await api('get');if(!Object.values(dirty).some(Boolean))applyServer(j.state,null);stamp()}
+  catch(e){if(e.code==='passcode')badCode();else status('つながりません。電波の良い所で自動でやり直します。','ng')}
+}
+setInterval(poll,15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
+function badCode(){code='';try{localStorage.removeItem('lv_code')}catch(e){}showLink();renderTop();status('合言葉が違います。もう一度入れてください。','ng')}
+async function connect(c){
+  if(!GAS_URL)return;code=String(c||'').trim();if(!code)return;
+  status('つないでいます…','wait');
+  try{
+    const j=await api('get');const st=j.state;
+    try{localStorage.setItem('lv_code',code)}catch(e){}
+    const srvBlank=st.groups.every(g=>!g.rev)&&!st.setRev;
+    const localHas=S.groups.some(g=>g.scores.some(r=>r.some(v=>v)));
+    showLink();
+    if(srvBlank&&localHas){dirty.g0=dirty.g1=dirty.set=true;renderTop();flush()}
+    else{S.groups.forEach(g=>g.rev=-1);S.setRev=-1;applyServer(st,null);renderTop();stamp()}
+  }catch(e){if(e.code==='passcode')badCode();else{code='';showLink();status('つながりません。電波の良い所でもう一度押してください。','ng')}}
+}
+$('#passB').addEventListener('click',()=>connect($('#pass').value));
+$('#pass').addEventListener('keydown',e=>{if(e.key==='Enter')connect($('#pass').value)});
+$('#chg').addEventListener('click',()=>{code='';try{localStorage.removeItem('lv_code')}catch(e){}showLink();renderTop()});
+
+/* ---- 表の入力 ---- */
+$('#tbl').addEventListener('input',e=>{
+  const t=e.target,k=t.dataset.k,g=G(),h=+t.dataset.h,p=+t.dataset.p;
+  if(k==='par')g.par[h]=toInt(t.value,3,6);
+  else if(k==='sc')g.scores[p][h]=toInt(t.value,1,20);
+  else if(k==='name')g.names[p]=t.value.slice(0,12);
+  else if(k==='pair')g.pair[h]=+t.value;
+  else return;
+  touch('g'+S.cur);recalc();
+});
+$('#tbl').addEventListener('change',e=>{if(e.target.dataset.k==='pair'){G().pair[+e.target.dataset.h]=+e.target.value;touch('g'+S.cur);recalc()}});
+document.querySelectorAll('[data-rot]').forEach(b=>b.addEventListener('click',()=>{
+  const v=b.dataset.rot;G().pair=R.map(h=>v==='r'?h%3+1:+v);touch('g'+S.cur);buildTable();recalc();
+}));
+
+/* ---- 写真 ---- */
+function msg(t,c){const m=$('#msg');m.textContent=t;m.className=c||''}
+function renderPhotos(){
+  const ph=photos[S.cur];
+  $('#thumbs').innerHTML=ph.map((p,i)=>`<div><img src="${p.url}" alt="写真${i+1}"><button data-del="${i}" aria-label="写真${i+1}を外す">×</button></div>`).join('');
+  $('#read').disabled=!ph.length;
+}
+$('#thumbs').addEventListener('click',e=>{const i=e.target.dataset.del;if(i==null)return;const ph=photos[S.cur];URL.revokeObjectURL(ph[i].url);ph.splice(+i,1);renderPhotos()});
+async function shrink(f){
+  try{const img=await createImageBitmap(f);const k=Math.min(1,1600/Math.max(img.width,img.height));
+    const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    return await new Promise(r=>c.toBlob(b=>r(b||f),'image/jpeg',.85));}catch(e){return f}
+}
+async function addFiles(fl){
+  for(const f of fl){if(!f.type.startsWith('image/'))continue;if(photos[S.cur].length>=4)break;const b=await shrink(f);photos[S.cur].push({blob:b,url:URL.createObjectURL(b)})}
+  renderPhotos();if(photos[S.cur].length)msg('写真を入れました。「読み取る」を押してください。');
+}
+['#cam','#pick'].forEach(id=>$(id).addEventListener('change',e=>{addFiles([...e.target.files]);e.target.value=''}));
+const toB64=b=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]);r.onerror=rej;r.readAsDataURL(b)});
+
+let ac=null,tick=null;
+function scanUI(on){
+  $('#scan').hidden=!on;clearInterval(tick);
+  if(on){const t0=Date.now();$('#secT').textContent='0';tick=setInterval(()=>{$('#secT').textContent=Math.floor((Date.now()-t0)/1000)},500)}
+}
+$('#stop').addEventListener('click',()=>{if(ac)ac.abort()});
+$('#read').addEventListener('click',async()=>{
+  const gi=S.cur,ph=photos[gi];if(!ph.length)return;
+  if(!online()){msg('写真の読み取りは、上の「みんなと共有」で合言葉を入れると使えます。それまでは表に手で入れてください。','ng');return}
+  ac=new AbortController();scanUI(true);msg('');
+  const preset=S.groups[gi].names.every(x=>x&&x.trim());
+  try{
+    const imgs=await Promise.all(ph.map(p=>toB64(p.blob)));
+    const j=await api('read',{images:imgs,names:S.groups[gi].names},{ms:120000,signal:ac.signal});
+    const v=j.result,n=merge(v,gi);
+    const navi=(Array.isArray(v&&v.players)?v.players:[]).slice(0,4).map(p=>p&&typeof p.name==='string'?p.name.trim():'');
+    const pair=preset&&navi.some(Boolean)?' 名前の対応：'+navi.map((x,i)=>`${S.groups[gi].names[i]}＝${x||'?'}`).join('、')+'。違っていたら、表の名前の方を入れ替えてください。':'';
+    msg(n?`${n}個の数字を読み取りました。表の数字が画面と合っているか確かめてください。${pair}`:'数字が見つかりませんでした。写真を撮り直すか、表に手で入れてください。',n?'ok':'ng');
+  }catch(e){
+    msg(ac.signal.aborted?'中止しました。':e.name==='AbortError'?'時間がかかりすぎました。もう一度押してください。':e.code==='passcode'?'合言葉が違います。':
+      /Gemini|キー/.test(e.message||'')?'読み取りの仕組みでエラーが出ました（幹事さんに伝えてください）：'+String(e.message).slice(0,80):
+      '読み取れませんでした。写真を撮り直すか、表に手で入れてください。','ng');
+    if(e.code==='passcode')badCode();
+  }finally{scanUI(false);ac=null}
+});
+function merge(v,gi){
+  const g=S.groups[gi];let n=0;if(!v||typeof v!=='object')return 0;
+  (Array.isArray(v.players)?v.players:[]).slice(0,4).forEach((pl,p)=>{
+    if(pl&&typeof pl.name==='string'&&pl.name.trim()&&!(g.names[p]&&g.names[p].trim()))g.names[p]=pl.name.trim().slice(0,12);
+    (Array.isArray(pl&&pl.scores)?pl.scores:[]).slice(0,H).forEach((s,h)=>{const x=toInt(s,1,20);if(x!=null){g.scores[p][h]=x;n++}});
+  });
+  (Array.isArray(v.par)?v.par:[]).slice(0,H).forEach((s,h)=>{const x=toInt(s,3,6);if(x!=null)g.par[h]=x});
+  touch('g'+gi);if(gi===S.cur)buildTable();recalc();return n;
+}
+
+/* ---- 人数・組・設定 ---- */
+function renderTop(){
+  $('#m4').classList.toggle('on',S.mode===4);$('#m8').classList.toggle('on',S.mode===8);
+  if(S.mode===4)S.cur=0;
+  $('#tabs').innerHTML=S.mode===8?[0,1].map(i=>`<button class="btn${S.cur===i?' on':''}" role="tab" aria-selected="${S.cur===i}" data-g="${i}">${i+1}組目（${L[i*4]}〜${L[i*4+3]}）</button>`).join(''):'';
+  $('#capT').textContent=S.mode===8?`写真の読み取り（${S.cur+1}組目のカート）`:'写真の読み取り';
+  const ln=$('#lineNote');ln.hidden=S.mode!==8;
+  ln.textContent=online()?`上で自分の組を選んでから、自分のカートナビを撮ってください（今は ${S.cur+1}組目）。もう一方の組は、その組の代表が自分のスマホで読み取ります。`:'合言葉を入れていないので、この端末だけで計算しています。2組目の分は、写真を送ってもらって「写真を選ぶ」から入れるか、表に手で入れてください。';
+  document.documentElement.dataset.anim=S.anim?'on':'off';
+  buildTable();recalc();renderPhotos();
+}
+$('#m4').addEventListener('click',()=>{S.mode=4;touch('set');renderTop()});
+$('#m8').addEventListener('click',()=>{S.mode=8;touch('set');renderTop()});
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;S.cur=+b.dataset.g;save();msg('');renderTop()});
+const oF=$('#oFlip'),oC=$('#oCancel'),oY=$('#oYen'),oA=$('#oAnim');
+const pzI=[...document.querySelectorAll('[data-pz]')],nhI=[...document.querySelectorAll('[data-nh]')],npA=$('#npAmt');
+function syncOpts(){
+  oF.checked=S.rule.flip;oC.checked=S.rule.cancel;oY.value=S.rule.yen||0;oA.checked=S.anim;
+  oC.disabled=!S.rule.flip;$('#tgCancel').classList.toggle('off',!S.rule.flip);
+  pzI.forEach((e,i)=>e.value=S.prize[i]||0);nhI.forEach((e,i)=>e.value=S.np.holes[i]||'');npA.value=S.np.amt||0;
+}
+syncOpts();
+pzI.forEach((e,i)=>e.addEventListener('input',()=>{S.prize[i]=Math.max(0,parseInt(e.value,10)||0);touch('set');recalc()}));
+nhI.forEach((e,i)=>e.addEventListener('input',()=>{S.np.holes[i]=toInt(e.value,1,18);touch('set');recalc()}));
+npA.addEventListener('input',()=>{S.np.amt=Math.max(0,parseInt(npA.value,10)||0);touch('set');recalc()});
+$('#npWrap').addEventListener('change',e=>{const j=e.target.dataset.np;if(j==null)return;S.np.who[+j]=e.target.value===''?null:+e.target.value;touch('set');recalc()});
+$('#preset').addEventListener('click',()=>{
+  S.mode=8;S.cur=0;S.rule.yen=0;S.prize=[8000,4000,2000];S.np={holes:[4,14],amt:1000,who:[null,null]};
+  touch('set');syncOpts();renderTop();msg('松久杯の設定を入れました。名前は写真を読み取ると入ります。','ok');
+});
+oF.addEventListener('change',()=>{S.rule.flip=oF.checked;touch('set');syncOpts();recalc()});
+oC.addEventListener('change',()=>{S.rule.cancel=oC.checked;touch('set');recalc()});
+oY.addEventListener('input',()=>{S.rule.yen=Math.max(0,parseInt(oY.value,10)||0);touch('set');recalc()});
+oA.addEventListener('change',()=>{S.anim=oA.checked;save();document.documentElement.dataset.anim=S.anim?'on':'off'});
+let armed=null;
+$('#reset').addEventListener('click',async e=>{
+  const b=e.currentTarget;
+  if(!armed){b.textContent=online()?'もう一度押すと、皆の画面からも全部消えます':'もう一度押すと全部消えます';armed=setTimeout(()=>{armed=null;b.textContent='新しいラウンド（全部消す）'},3000);return}
+  clearTimeout(armed);armed=null;b.textContent='新しいラウンド（全部消す）';
+  photos.forEach(a=>{a.forEach(p=>URL.revokeObjectURL(p.url));a.length=0});
+  if(online()){
+    try{dirty.g0=dirty.g1=dirty.set=false;const j=await api('reset');S.groups.forEach(g=>g.rev=-1);S.setRev=-1;applyServer(j.state,null);renderTop();stamp();msg('消しました。前のラウンドはスプレッドシートに残っています。','ok')}
+    catch(err){msg('消せませんでした。電波の良い所でもう一度押してください。','ng')}
+    return;
+  }
+  const keep={mode:S.mode,anim:S.anim,rule:S.rule,prize:S.prize,np:{holes:S.np.holes,amt:S.np.amt,who:[null,null]}};S=Object.assign(fresh(),keep);
+  save();msg('消しました。');renderTop();
+});
+showLink();renderTop();
+if(online())connect(code);
+}
+</script>
+</body>
+</html>

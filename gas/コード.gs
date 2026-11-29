@@ -1,0 +1,239 @@
+/**
+ * ラスベガス計算 — 中継サーバー（GAS）
+ *
+ * 画面（GitHub Pages）から呼ばれて、
+ *   ・スコアをスプレッドシートにためる／皆に同じデータを返す
+ *   ・カートナビの写真を Gemini に読ませる
+ * を行う。
+ *
+ * 最初に1回だけ：関数「setup」を選んで ▷実行 → スプレッドシートが作られる。
+ * スクリプトのプロパティに入れるもの：
+ *   PASSCODE        合言葉（setup が仮の値を入れる。変えてよい）
+ *   GEMINI_API_KEY  Google AI Studio で作ったキー
+ *   GEMINI_MODEL    （なくてよい）使う Gemini の名前。提供終了でエラーが出たらここを書き換える
+ */
+
+const CONFIG = {
+  SHEET_FILE_NAME: 'ラスベガス計算_データ',
+  SHEET_STATE: 'ラウンド',        // A1 に今のラウンドの中身（JSON）
+  SHEET_VIEW: 'スコア表',          // 人が見る用（保存のたびに書き直す）
+  SHEET_ARCHIVE: '過去のラウンド', // 「新しいラウンド」で前の中身をここへ
+  GEMINI_MODEL: 'gemini-2.5-flash',
+  MAX_IMAGES: 4,
+  H: 18,
+};
+
+/* ========== 最初に1回だけ実行 ========== */
+function setup() {
+  const p = PropertiesService.getScriptProperties();
+  const ss = ss_();
+  [CONFIG.SHEET_STATE, CONFIG.SHEET_VIEW, CONFIG.SHEET_ARCHIVE].forEach(n => {
+    if (!ss.getSheetByName(n)) ss.insertSheet(n);
+  });
+  const first = ss.getSheetByName('シート1') || ss.getSheetByName('Sheet1');
+  if (first && ss.getSheets().length > 1) ss.deleteSheet(first);
+  ss.setSpreadsheetTimeZone('Asia/Tokyo');
+  if (!p.getProperty('PASSCODE')) p.setProperty('PASSCODE', 'matsuhisa1205');
+  if (!ss.getSheetByName(CONFIG.SHEET_STATE).getRange('A1').getValue()) save_(blankState_());
+  Logger.log('スプレッドシート: ' + ss.getUrl());
+  Logger.log('合言葉（PASSCODE）: ' + p.getProperty('PASSCODE'));
+  Logger.log(p.getProperty('GEMINI_API_KEY') ? 'Gemini のキー: 入っています' : 'Gemini のキー: まだです。スクリプトのプロパティに GEMINI_API_KEY を入れてください');
+}
+
+/* ========== Gemini のキーが使えるか試す（任意） ========== */
+function testGemini() {
+  const r = gemini_([{ text: '「OK」とだけ JSON で返してください。形: {"ok":"OK"}' }]);
+  Logger.log(JSON.stringify(r));
+}
+
+/* ========== 入口 ========== */
+function doGet() {
+  return out_({ ok: true, app: 'lasvegas' });
+}
+
+function doPost(e) {
+  let req;
+  try { req = JSON.parse(e.postData.contents); } catch (err) { return out_({ ok: false, error: 'bad_request' }); }
+  const pass = PropertiesService.getScriptProperties().getProperty('PASSCODE') || '';
+  if (!pass || String(req.code || '') !== pass) return out_({ ok: false, error: 'passcode' });
+  try {
+    switch (req.action) {
+      case 'get':
+        return out_({ ok: true, state: load_() });
+      case 'saveGroup':
+        return out_({ ok: true, state: locked_(() => {
+          const s = load_();
+          const gi = req.gi === 1 ? 1 : 0;
+          const rev = (s.groups[gi].rev || 0) + 1;
+          s.groups[gi] = cleanGroup_(req.group);
+          s.groups[gi].rev = rev;
+          save_(s);
+          return s;
+        }) });
+      case 'saveSettings':
+        return out_({ ok: true, state: locked_(() => {
+          const s = load_();
+          const rev = (s.setRev || 0) + 1;
+          Object.assign(s, cleanSettings_(req.settings || {}));
+          s.setRev = rev;
+          save_(s);
+          return s;
+        }) });
+      case 'reset':
+        return out_({ ok: true, state: locked_(() => {
+          const old = load_();
+          const sh = ss_().getSheetByName(CONFIG.SHEET_ARCHIVE);
+          sh.appendRow([Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm'), JSON.stringify(old)]);
+          const s = blankState_();
+          ['mode', 'rule', 'prize'].forEach(k => s[k] = old[k]);
+          s.np = { holes: old.np.holes, amt: old.np.amt, who: [null, null] };
+          s.groups.forEach((g, i) => g.rev = (old.groups[i].rev || 0) + 1);
+          s.setRev = (old.setRev || 0) + 1;
+          save_(s);
+          return s;
+        }) });
+      case 'read':
+        return out_({ ok: true, result: readScore_(req.images, req.names) });
+      default:
+        return out_({ ok: false, error: 'unknown_action' });
+    }
+  } catch (err) {
+    return out_({ ok: false, error: 'server', message: String(err && err.message || err).slice(0, 300) });
+  }
+}
+
+/* ========== 写真の読み取り ========== */
+function readScore_(images, names) {
+  if (!Array.isArray(images) || !images.length) throw new Error('写真がありません');
+  const imgs = images.slice(0, CONFIG.MAX_IMAGES).map(String).filter(b => /^[A-Za-z0-9+/=]+$/.test(b) && b.length < 8e6);
+  if (!imgs.length) throw new Error('写真の形式が違います');
+  let prompt =
+    'これはゴルフ場のカートナビ（またはスコアカード）のスコア画面の写真です。写っているプレーヤー（最大4人）の各ホールの打数と、各ホールのパーを読み取ってください。\n' +
+    '決まり:\n' +
+    '- ホール1〜18の順に並べる。写真が前半（OUT・1〜9番）と後半（IN・10〜18番）に分かれていれば合わせる。写っていないホールは null。\n' +
+    '- OUT・IN・TOTAL・合計・パット数の欄は入れない。打数だけ。\n' +
+    '- 打数がパーとの差（+1、0、-1、E など）で表示されている場合は、パーを足して打数に直す。\n' +
+    '- 読めない数字は推測せず null。\n' +
+    '- プレーヤーは画面の上から（または左から）の順。名前が読めなければ空文字。\n' +
+    '返事は次の形の JSON だけ: {"players":[{"name":"","scores":[18個]}],"par":[18個]}';
+  const n = Array.isArray(names) ? names.map(x => String(x || '').trim().slice(0, 12)) : [];
+  if (n.length === 4 && n.every(Boolean)) {
+    prompt += '\nこのカートの4人は、次の順です: 1.' + n[0] + ' 2.' + n[1] + ' 3.' + n[2] + ' 4.' + n[3] +
+      '\nカートナビの名前はカタカナ・ひらがな・ローマ字・名字だけ・下の名前だけのことがあります。読みを照らし合わせて、players をこの1〜4の順に並べ替えてください（name にはカートナビに出ている名前をそのまま入れる）。対応が分からない人がいれば、画面の順のままにしてください。';
+  }
+  const parts = [{ text: prompt }].concat(imgs.map(b => ({ inline_data: { mime_type: 'image/jpeg', data: b } })));
+  return gemini_(parts);
+}
+
+function gemini_(parts) {
+  const p = PropertiesService.getScriptProperties();
+  const key = p.getProperty('GEMINI_API_KEY');
+  if (!key) throw new Error('Gemini のキー（GEMINI_API_KEY）が入っていません');
+  const model = p.getProperty('GEMINI_MODEL') || CONFIG.GEMINI_MODEL;
+  const gen = { responseMimeType: 'application/json', temperature: 0 };
+  gen.thinkingConfig = /^gemini-[3-9]/.test(model) ? { thinkingLevel: 'low' } : { thinkingBudget: 1024 };
+  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-goog-api-key': key },
+    payload: JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: gen }),
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  const body = res.getContentText();
+  if (code !== 200) throw new Error('Gemini ' + code + ': ' + body.slice(0, 200));
+  const j = JSON.parse(body);
+  const text = (((j.candidates || [])[0] || {}).content || {}).parts
+    ? j.candidates[0].content.parts.map(x => x.text || '').join('') : '';
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('読み取り結果が空でした');
+  return JSON.parse(m[0]);
+}
+
+/* ========== データ ========== */
+function ss_() {
+  const p = PropertiesService.getScriptProperties();
+  const id = p.getProperty('SHEET_ID');
+  if (id) return SpreadsheetApp.openById(id);
+  const ss = SpreadsheetApp.create(CONFIG.SHEET_FILE_NAME);
+  p.setProperty('SHEET_ID', ss.getId());
+  return ss;
+}
+
+function blankGroup_() {
+  const H = CONFIG.H, R = [...Array(H).keys()];
+  return { names: ['', '', '', ''], par: Array(H).fill(null), scores: [0, 1, 2, 3].map(() => Array(H).fill(null)), pair: R.map(h => h % 3 + 1), rev: 0 };
+}
+function blankState_() {
+  return { mode: 4, rule: { flip: true, cancel: true, yen: 0 }, prize: [0, 0, 0], np: { holes: [null, null], amt: 0, who: [null, null] }, groups: [blankGroup_(), blankGroup_()], setRev: 0 };
+}
+
+function load_() {
+  const v = ss_().getSheetByName(CONFIG.SHEET_STATE).getRange('A1').getValue();
+  if (!v) return blankState_();
+  const s = JSON.parse(v);
+  return Object.assign(blankState_(), s);
+}
+
+function save_(s) {
+  const ss = ss_();
+  ss.getSheetByName(CONFIG.SHEET_STATE).getRange('A1').setValue(JSON.stringify(s));
+  try { writeView_(ss, s); } catch (e) { /* 見る用の表が書けなくても保存は止めない */ }
+}
+
+function writeView_(ss, s) {
+  const sh = ss.getSheetByName(CONFIG.SHEET_VIEW);
+  const H = CONFIG.H, L = 'ABCDEFGH';
+  const rows = [['更新', Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss')].concat(Array(H - 1).fill(''))];
+  const gs = s.mode === 8 ? [0, 1] : [0];
+  gs.forEach(gi => {
+    const g = s.groups[gi];
+    rows.push([(gi + 1) + '組目'].concat([...Array(H).keys()].map(h => (h + 1) + '番')));
+    rows.push(['パー'].concat(g.par.map(v => v || '')));
+    g.names.forEach((n, p) => rows.push([L[gi * 4 + p] + ' ' + (n || '')].concat(g.scores[p].map(v => v || ''))));
+    rows.push(['ペア'].concat(g.pair.map(q => L[gi * 4] + L[gi * 4 + q])));
+    rows.push(Array(H + 1).fill(''));
+  });
+  sh.clearContents();
+  sh.getRange(1, 1, rows.length, H + 1).setValues(rows);
+}
+
+function locked_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+/* ========== 受け取った値の点検 ========== */
+function int_(v, lo, hi) {
+  const n = parseInt(v, 10);
+  return n >= lo && n <= hi ? n : null;
+}
+function cleanGroup_(g) {
+  const H = CONFIG.H, b = blankGroup_();
+  g = g || {};
+  const names = Array.isArray(g.names) ? g.names : [];
+  b.names = [0, 1, 2, 3].map(i => String(names[i] || '').slice(0, 12));
+  const par = Array.isArray(g.par) ? g.par : [];
+  b.par = [...Array(H).keys()].map(h => int_(par[h], 3, 6));
+  const sc = Array.isArray(g.scores) ? g.scores : [];
+  b.scores = [0, 1, 2, 3].map(p => [...Array(H).keys()].map(h => int_((sc[p] || [])[h], 1, 20)));
+  const pair = Array.isArray(g.pair) ? g.pair : [];
+  b.pair = [...Array(H).keys()].map(h => int_(pair[h], 1, 3) || (h % 3 + 1));
+  return b;
+}
+function cleanSettings_(x) {
+  const r = {};
+  if (x.mode === 4 || x.mode === 8) r.mode = x.mode;
+  if (x.rule) r.rule = { flip: !!x.rule.flip, cancel: !!x.rule.cancel, yen: int_(x.rule.yen, 0, 1e6) || 0 };
+  if (Array.isArray(x.prize)) r.prize = [0, 1, 2].map(i => int_(x.prize[i], 0, 1e7) || 0);
+  if (x.np) {
+    const h = Array.isArray(x.np.holes) ? x.np.holes : [], w = Array.isArray(x.np.who) ? x.np.who : [];
+    r.np = { holes: [0, 1].map(i => int_(h[i], 1, 18)), amt: int_(x.np.amt, 0, 1e6) || 0, who: [0, 1].map(i => int_(w[i], -1, 7)) };
+  }
+  return r;
+}
+
+function out_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
